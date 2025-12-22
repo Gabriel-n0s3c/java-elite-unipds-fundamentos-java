@@ -7,20 +7,23 @@ import org.example.database.Database;
 import org.example.database.SQLDatabase;
 import org.example.model.ItemCardapio;
 
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.io.PrintStream;
+import java.io.*;
 import java.math.BigDecimal;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.logging.Logger;
 
 public class ServidorItensCardapioComSocketDBSQL {
+
+
+    private static final Logger logger = Logger.getLogger(ServidorItensCardapioComSocketDBSQL.class.getName());
 
     private static final Database database = new SQLDatabase();
 
@@ -29,7 +32,7 @@ public class ServidorItensCardapioComSocketDBSQL {
         Executor executor = Executors.newFixedThreadPool(50);
 
         try (ServerSocket serverSocket = new ServerSocket(8000)) {
-            System.out.println("Subiu servidor!");
+            logger.info("Subiu servidor!");
 
             while (true) {
                 Socket clientSocket = serverSocket.accept();
@@ -56,8 +59,8 @@ public class ServidorItensCardapioComSocketDBSQL {
             }
 
             String request = requestBuilder.toString();
-            System.out.println(request);
-            System.out.println("\n\nChegou um novo request");
+            logger.finest(request);
+            logger.fine("\n\nChegou um novo request");
 
             String[] requestChunks = request.split("\r?\n\r?\n", 2);
             String requestLineAndHeaders = requestChunks[0];
@@ -72,9 +75,9 @@ public class ServidorItensCardapioComSocketDBSQL {
             String requestURI = requestLineChunks[1];
             String httpVersion = requestLineChunks[2];
 
-            System.out.println("Method: " + method);
-            System.out.println("Request URI: " + requestURI);
-            System.out.println("HTTP Version: " + httpVersion);
+            logger.finer(() -> "Method: " + method);
+            logger.finer(() ->"Request URI: " + requestURI);
+            logger.finer(() ->"HTTP Version: " + httpVersion);
 
             Thread.sleep(250);
 
@@ -92,13 +95,37 @@ public class ServidorItensCardapioComSocketDBSQL {
             }else if("GET".equalsIgnoreCase(method) && "/itens-cardapio".equalsIgnoreCase(requestURI)) {
 
                 List<ItemCardapio> listaItensCardapio = database.listaItensCardapio();
-                Gson gson = new Gson();
-                String json = gson.toJson(listaItensCardapio);
 
-                clientOut.println("HTTP/1.1 200 OK");
-                clientOut.println("Content-type: application/json; charset=UTF-8");
-                clientOut.println();
-                clientOut.println(json);
+
+                String mediaType = "application/json";
+
+                for (int i = 0; i < requestLineAndHeadersChunks.length; i++) {
+                    String header = requestLineAndHeadersChunks[i];
+                    logger.info(() -> header);
+                    if(header.startsWith("Accept:")) {
+                        mediaType = header.substring("Accept:".length()).trim();
+                        logger.info(mediaType);
+                    }
+                }
+                byte[] body;
+                if(mediaType.equals("application/x-java-serialized-object")) {
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream ();
+                    var oos = new ObjectOutputStream(baos);
+                    oos.writeObject(listaItensCardapio);
+                    body = baos.toByteArray();
+
+
+                }else{
+                    Gson gson = new Gson();
+                    String json = gson.toJson(listaItensCardapio);
+                    body = json.getBytes(StandardCharsets.UTF_8);
+                }
+
+
+                clientOS.write("HTTP/1.1 200 OK\r\n".getBytes(StandardCharsets.UTF_8));
+                clientOS.write(("Content-type: "+mediaType+"; charset=UTF-8\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                clientOS.write(body);
+
             }else if("POST".equalsIgnoreCase(method) && "/itens-cardapio".equalsIgnoreCase(requestURI)) {
                 String body = requestChunks[1];
                 ItemCardapio novoItem = new Gson().fromJson(body, ItemCardapio.class);
@@ -107,7 +134,7 @@ public class ServidorItensCardapioComSocketDBSQL {
                 clientOut.println("HTTP/1.1 201 Created");
                 clientOut.println();
 
-                System.out.println("Produto adicionado com sucesso!");
+                logger.fine("Produto adicionado com sucesso!");
 
             } else if ("GET".equalsIgnoreCase(method) && requestURI.matches("/itens-cardapio/\\d+"))
             {
@@ -152,7 +179,6 @@ public class ServidorItensCardapioComSocketDBSQL {
 
                 JsonObject json = JsonParser.parseString(body).getAsJsonObject();
                 BigDecimal novoPreco = json.get("novoPreco").getAsBigDecimal();
-                System.out.println(novoPreco);
 
                 boolean sucesso = database.alteraPrecoItemCardapio(id, novoPreco);
                 if(sucesso) {
@@ -168,7 +194,7 @@ public class ServidorItensCardapioComSocketDBSQL {
                     clientOut.println("Não foi possível alterar o preço do item id: "+ id);
                 }
             }else{
-                System.out.println("Recurso não encontrado!");
+                logger.warning("Recurso não encontrado!");
 
                 clientOut.println("HTTP/1.1 404 Not Found");
                 clientOut.println();
@@ -176,6 +202,7 @@ public class ServidorItensCardapioComSocketDBSQL {
             }
 
         } catch (Exception ex) {
+            logger.severe(ex.getMessage());
             throw new RuntimeException(ex);
         }
     }
